@@ -86,9 +86,14 @@
             stopBtn.classList.add('btn-disabled');
         });
 
-        async function sendToSpeechace(audioBlob) {
+async function sendToSpeechace(audioBlob) {
             const targetText = document.getElementById('targetText').innerText;
-            const url = `https://api.speechace.co/api/scoring/text/v9/json?key=${SPEECHACE_KEY}&dialect=${DIALECT}`;
+            
+            // 1. Your specific Singapore endpoint url
+            const targetUrl = `https://api2.speechace.com/api/scoring/text/v9/json?key=${SPEECHACE_KEY}&dialect=${DIALECT}`;
+            
+            // 2. Wrapped in a public proxy to bypass the browser's CORS restriction during this trial
+            const url = `https://cors-anywhere.herokuapp.com/${targetUrl}`;
 
             const formData = new FormData();
             formData.append('text', targetText);
@@ -105,7 +110,7 @@
                     resetButtons();
                 }
             } catch (err) {
-                statusText.innerText = "Network or API Error.";
+                statusText.innerText = "Network Error. Did you activate the proxy?";
                 console.error(err);
                 resetButtons();
             }
