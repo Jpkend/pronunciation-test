@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EAP Pronunciation App</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; color: #333; }
+        .prompt-box { background: #f4f6f8; border-left: 5px solid #0073e6; padding: 15px; border-radius: 4px; font-size: 1.2rem; font-weight: 500; margin-bottom: 20px; }
+        .controls { display: flex; gap: 10px; align-items: center; margin-bottom: 20px; }
+        button { padding: 10px 20px; font-size: 1rem; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-record { background: #d9534f; color: white; }
+        .btn-stop { background: #333; color: white; }
+        .btn-disabled { background: #ccc; cursor: not-allowed; }
+        .status { font-style: italic; color: #666; }
+        #results { margin-top: 25px; padding-top: 20px; border-top: 1px solid #eee; }
+        .score-badge { display: inline-block; padding: 5px 10px; border-radius: 4px; font-weight: bold; color: white; margin-bottom: 15px; }
+        .word-container { display: flex; flex-wrap: wrap; gap: 15px; font-size: 1.3rem; }
+        .word-block { display: flex; flex-direction: column; align-items: center; }
+        /* Speechace Standard Color Coding */
+        .score-excellent { background-color: #2ed573; color: white; } /* 90-100 */
+        .score-good { background-color: #ffa502; color: white; }      /* 70-89 */
+        .score-poor { background-color: #ff4757; color: white; }      /* 0-69 */
+        .text-excellent { color: #2ed573; font-weight: bold; }
+        .text-good { color: #ffa502; font-weight: bold; }
+        .text-poor { color: #ff4757; font-weight: bold; }
+        .phonemes { font-size: 0.8rem; color: #747d8c; margin-top: 2px; }
+    </style>
+</head>
+<body>
+
+    <h3>EAP Independent Pronunciation Practice</h3>
+    <p>Read the sentence aloud. You have up to 15 seconds.</p>
+    
+    <div class="prompt-box" id="targetText">The research findings were structurally significant.</div>
+
+    <div class="controls">
+        <button id="recordBtn" class="btn-record">Record</button>
+        <button id="stopBtn" class="btn-stop btn-disabled" disabled>Stop</button>
+        <span id="statusText" class="status">Ready</span>
+    </div>
+
+    <div id="results" style="display:none;">
+        <div>Overall Pronunciation Score: <span id="overallScore" class="score-badge">0</span></div>
+        <div class="word-container" id="wordContainer"></div>
+    </div>
+
+    <script>
+        // CONFIGURATION
+        const SPEECHACE_KEY = "MqcZ53hbG89C9jeXJJt6PcTc33LM12OxIRJQPhVRSHbMJpREIPEOjAYG1wHjoclUkaP5W6qOZ%2FlqAc0HoCpPgDNzlRJEDLZBa%2Bjt6LtkoIK9w6l%2Bh3To3kyTaHaI4o7J"; // Put your product key here
+        const DIALECT = "en-us"; // Can switch to "en-gb" if desired
+
+        let mediaRecorder;
+        let audioChunks = [];
+        const recordBtn = document.getElementById('recordBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusText = document.getElementById('statusText');
+
+        recordBtn.addEventListener('click', async () => {
+            audioChunks = [];
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+            
+            mediaRecorder.ondataavailable = event => audioChunks.push(event.data);
+            mediaRecorder.onstop = () => {
+                const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                sendToSpeechace(audioBlob);
+            };
+
+            mediaRecorder.start();
+            statusText.innerText = "Recording... (Max 15s)";
+            recordBtn.disabled = true;
+            recordBtn.classList.add('btn-disabled');
+            stopBtn.disabled = false;
+            stopBtn.classList.remove('btn-disabled');
+            
+            // Automatic safety stop at 14.5 seconds to respect basic plan constraints
+            setTimeout(() => { if (mediaRecorder.state === "recording") stopBtn.click(); }, 14500);
+        });
+
+        stopBtn.addEventListener('click', () => {
+            mediaRecorder.stop();
+            mediaRecorder.stream.getTracks().forEach(track => track.stop());
+            statusText.innerText = "Processing audio...";
+            stopBtn.disabled = true;
+            stopBtn.classList.add('btn-disabled');
+        });
+
+        async function sendToSpeechace(audioBlob) {
+            const targetText = document.getElementById('targetText').innerText;
+            const url = `https://api.speechace.co/api/scoring/text/v9/json?key=${SPEECHACE_KEY}&dialect=${DIALECT}`;
+
+            const formData = new FormData();
+            formData.append('text', targetText);
+            formData.append('user_audio_file', audioBlob, 'utterance.webm');
+
+            try {
+                const response = await fetch(url, { method: 'POST', body: formData });
+                const data = await response.json();
+                
+                if (data.status === "success") {
+                    displayResults(data.text_score);
+                } else {
+                    statusText.innerText = "Error: " + (data.message || "Could not analyze speech.");
+                    resetButtons();
+                }
+            } catch (err) {
+                statusText.innerText = "Network or API Error.";
+                console.error(err);
+                resetButtons();
+            }
+        }
+
+        function displayResults(textScore) {
+            statusText.innerText = "Analysis Complete.";
+            resetButtons();
+
+            const overall = textScore.speechace_score.pronunciation;
+            const overallBadge = document.getElementById('overallScore');
+            overallBadge.innerText = overall;
+            overallBadge.className = 'score-badge ' + getScoreClass(overall);
+
+            const container = document.getElementById('wordContainer');
+            container.innerHTML = '';
+
+            textScore.word_score_list.forEach(w => {
+                const wordBlock = document.createElement('div');
+                wordBlock.className = 'word-block';
+
+                const wordSpan = document.createElement('span');
+                wordSpan.innerText = w.word;
+                wordSpan.className = getTextClass(w.quality_score);
+
+                // Extract Phonemes for precise EAP feedback
+                const phonemeSpan = document.createElement('span');
+                phonemeSpan.className = 'phonemes';
+                const phones = w.phone_score_list ? w.phone_score_list.map(p => p.phone).join(' ') : '';
+                phonemeSpan.innerText = `/${phones}/`;
+
+                wordBlock.appendChild(wordSpan);
+                wordBlock.appendChild(phonemeSpan);
+                container.appendChild(wordBlock);
+            });
+
+            document.getElementById('results').style.display = 'block';
+        }
+
+        function getScoreClass(score) {
+            if (score >= 90) return 'score-excellent';
+            if (score >= 70) return 'score-good';
+            return 'score-poor';
+        }
+
+        function getTextClass(score) {
+            if (score >= 90) return 'text-excellent';
+            if (score >= 70) return 'text-good';
+            return 'text-poor';
+        }
+
+        function resetButtons() {
+            recordBtn.disabled = false;
+            recordBtn.classList.remove('btn-disabled');
+            stopBtn.disabled = true;
+            stopBtn.classList.add('btn-disabled');
+        }
+    </script>
+</body>
+</html>
